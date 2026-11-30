@@ -13,6 +13,8 @@ RUN pip install -r requirements.txt
 
 COPY src/samsung_remote_remap.py src/samsung_remote_remap.py
 
+EXPOSE 9090
+
 USER nobody
 
 ENTRYPOINT ["python", "src/samsung_remote_remap.py"]
