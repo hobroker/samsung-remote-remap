@@ -11,8 +11,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY src/netflix_to_plex.py src/netflix_to_plex.py
+COPY src/samsung_remote_remap.py src/samsung_remote_remap.py
 
 USER nobody
 
-ENTRYPOINT ["python", "src/netflix_to_plex.py"]
+ENTRYPOINT ["python", "src/samsung_remote_remap.py"]
