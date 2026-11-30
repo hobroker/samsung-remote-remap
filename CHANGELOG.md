@@ -1,3 +1,5 @@
+# [2.0.0](https://github.com/hobroker/samsung-remote-remap/compare/v1.0.1...v2.0.0) (2026-11-30)
+
 ## [1.0.1](https://github.com/hobroker/tizen-netflix-to-plex/compare/v1.0.0...v1.0.1) (2026-11-30)
 
 
