@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/hobroker/tizen-netflix-to-plex/compare/v1.0.0...v1.0.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* rename image to tizen-netflix-to-plex ([#1](https://github.com/hobroker/tizen-netflix-to-plex/issues/1)) ([ac2a11b](https://github.com/hobroker/tizen-netflix-to-plex/commit/ac2a11b8dd7447ccebf7544b5285a374e8196e43))
+
 # 1.0.0 (2026-11-30)
 
 
