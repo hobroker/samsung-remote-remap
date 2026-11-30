@@ -1,4 +1,4 @@
-# netflix-to-plex
+# tizen-netflix-to-plex
 
 > Makes the NETFLIX button on a Samsung Tizen TV remote open Plex instead.
 
@@ -17,7 +17,7 @@ Tested on a 2019 Samsung UE55RU8000 (Tizen).
 docker run -d --restart unless-stopped \
   -e TV_IP=192.168.50.61 \
   -e TV_TOKEN=<token> \
-  ghcr.io/hobroker/netflix-to-plex:latest
+  ghcr.io/hobroker/tizen-netflix-to-plex:latest
 ```
 
 The container only needs outbound access to the TV on ports 8001/8002. No
@@ -52,7 +52,7 @@ App IDs vary by model and firmware. To list the ones installed on your TV:
 
 ```shell
 docker run --rm -e TV_IP=192.168.50.61 -e TV_TOKEN=<token> \
-  --entrypoint python ghcr.io/hobroker/netflix-to-plex:latest -c \
+  --entrypoint python ghcr.io/hobroker/tizen-netflix-to-plex:latest -c \
   "import os; from samsungtvws import SamsungTVWS; \
    [print(a['appId'], a['name']) for a in SamsungTVWS(os.environ['TV_IP'], port=8002, token=os.environ['TV_TOKEN']).app_list()]"
 ```
@@ -63,5 +63,5 @@ Pushing to `master` runs [semantic-release](https://semantic-release.gitbook.io/
 [conventional commit](https://www.conventionalcommits.org/) messages decide the next
 version (`fix:` → patch, `feat:` → minor, `feat!:` / `BREAKING CHANGE` → major).
 It tags the release, updates `CHANGELOG.md`, and pushes a multi-arch
-(`linux/amd64`, `linux/arm64`) image to `ghcr.io/hobroker/netflix-to-plex`
+(`linux/amd64`, `linux/arm64`) image to `ghcr.io/hobroker/tizen-netflix-to-plex`
 tagged `latest`, `X.Y.Z`, `X.Y` and `X`.
