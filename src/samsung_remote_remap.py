@@ -16,15 +16,26 @@ Configuration (environment variables):
   TV_NAME        name shown on the TV's device list (default NetflixToPlex,
                  kept so existing tokens stay valid)
   POLL_SECONDS   poll interval (default 0.7)
+  METRICS_PORT   port for /metrics (Prometheus) and /healthz (default 9090,
+                 0 disables)
   LOG_LEVEL      DEBUG/INFO/WARNING (default INFO)
 """
 import logging
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import urllib3
+from prometheus_client import (
+    Counter,
+    Gauge,
+    Histogram,
+    disable_created_metrics,
+    make_wsgi_app,
+)
 from samsungtvws import SamsungTVWS
 
 # The TV uses a self-signed certificate on port 8002.
@@ -90,6 +101,10 @@ TV_PORT = int(os.environ.get("TV_PORT", "8002"))
 TV_NAME = os.environ.get("TV_NAME", "NetflixToPlex")
 REMAP = os.environ.get("REMAP", "netflix=plex")
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "0.7"))
+METRICS_PORT = int(os.environ.get("METRICS_PORT", "9090"))
+# /healthz fails if the poll loop hasn't completed an iteration in this long.
+# Worst case for one iteration is a full switch (3 attempts x ~22s).
+HEALTH_MAX_AGE_SECONDS = 120
 
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
@@ -97,6 +112,75 @@ logging.basicConfig(
     stream=sys.stdout,
 )
 log = logging.getLogger("samsung_remote_remap")
+
+disable_created_metrics()  # skip the noisy *_created series
+
+REDIRECTS = Counter(
+    "samsung_remote_remap_redirects_total",
+    "Remapped app openings handled, by rule and outcome",
+    ["source", "target", "result"],
+)
+LAUNCH_ATTEMPTS = Counter(
+    "samsung_remote_remap_launch_attempts_total",
+    "Target app launch commands sent (more than redirects means retries)",
+    ["source", "target"],
+)
+SWITCH_DURATION = Histogram(
+    "samsung_remote_remap_switch_duration_seconds",
+    "Time from detecting the source app until the target is on screen",
+    ["source", "target"],
+    buckets=(1, 2, 3, 5, 8, 12, 20, 30, 45, 60),
+)
+TV_REACHABLE = Gauge(
+    "samsung_remote_remap_tv_reachable",
+    "1 if the TV's API answered the last poll, else 0",
+)
+LAST_POLL = Gauge(
+    "samsung_remote_remap_last_poll_timestamp_seconds",
+    "Unix time the poll loop last completed an iteration",
+)
+
+_last_poll = time.time()
+
+
+def mark_poll():
+    global _last_poll
+    _last_poll = time.time()
+    LAST_POLL.set(_last_poll)
+
+
+def init_metrics(rules):
+    # Export every rule's series at 0 from the start, so rate() and alerts work
+    # before the first button press.
+    for rule in rules:
+        for result in ("success", "failure"):
+            REDIRECTS.labels(rule.source, rule.target, result)
+        LAUNCH_ATTEMPTS.labels(rule.source, rule.target)
+        SWITCH_DURATION.labels(rule.source, rule.target)
+
+
+class _QuietHandler(WSGIRequestHandler):
+    def log_message(self, *args):  # don't log every scrape / probe
+        pass
+
+
+def serve_metrics(port):
+    metrics_app = make_wsgi_app()
+
+    def app(environ, start_response):
+        if environ.get("PATH_INFO") == "/healthz":
+            age = time.time() - _last_poll
+            healthy = age < HEALTH_MAX_AGE_SECONDS
+            start_response(
+                "200 OK" if healthy else "503 Service Unavailable",
+                [("Content-Type", "text/plain")],
+            )
+            return [f"{'ok' if healthy else 'stale'}: last poll {age:.0f}s ago\n".encode()]
+        return metrics_app(environ, start_response)
+
+    server = make_server("", port, app, handler_class=_QuietHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log.info("Serving /metrics and /healthz on :%d", port)
 
 
 def visible_source(tv, rules):
@@ -133,8 +217,11 @@ def switch(tv, rule, source_id):
     # Launch the target FIRST and confirm it's on screen before closing the
     # source. Closing the source first leaves nothing in front, and the TV
     # falls back to its last HDMI input (e.g. a Chromecast).
+    labels = (rule.source, rule.target)
+    started = time.monotonic()
     for attempt in range(1, 4):
         reset_ws(tv)  # always use a fresh connection; the old one may be dead
+        LAUNCH_ATTEMPTS.labels(*labels).inc()
         try:
             tv.run_app(rule.target_id)
         except Exception as e:
@@ -142,12 +229,15 @@ def switch(tv, rule, source_id):
         for _ in range(24):  # wait up to ~12s (a cold app start takes ~9s)
             time.sleep(0.5)
             if app_visible(tv, rule.target_id):
+                SWITCH_DURATION.labels(*labels).observe(time.monotonic() - started)
+                REDIRECTS.labels(*labels, "success").inc()
                 log.info("%s is on screen (attempt %d)", rule.target, attempt)
                 try:
                     tv.rest_app_close(source_id)  # tidy up the background source app
                 except Exception as e:
                     log.warning("Closing %s failed (harmless): %s", rule.source, e)
                 return True
+    REDIRECTS.labels(*labels, "failure").inc()
     log.error("%s never became visible after 3 attempts", rule.target)
     return False
 
@@ -156,6 +246,7 @@ def pair(tv):
     log.warning("TV_TOKEN not set: pairing now, accept the prompt on the TV...")
     normal_timeout, tv.timeout = tv.timeout, 60  # time to press Allow
     while True:
+        mark_poll()  # pairing is progress, keep /healthz green
         try:
             tv.open()
             log.warning("Paired. Set this as TV_TOKEN to skip pairing next time: %s", tv.token)
@@ -177,6 +268,11 @@ def main():
         log.error("%s", e)
         sys.exit(1)
 
+    init_metrics(rules)
+    mark_poll()
+    if METRICS_PORT:
+        serve_metrics(METRICS_PORT)
+
     tv = SamsungTVWS(host=TV_IP, port=TV_PORT, token=TV_TOKEN, name=TV_NAME, timeout=10)
     if not TV_TOKEN:
         pair(tv)
@@ -188,6 +284,7 @@ def main():
     while True:
         try:
             rule, source_id = visible_source(tv, rules)
+            TV_REACHABLE.set(1)
             if tv_down:
                 log.info("TV reachable again")
                 tv_down = False
@@ -197,10 +294,12 @@ def main():
                 time.sleep(2)
         except Exception as e:
             # TV off / asleep / network blip: just wait and keep trying
+            TV_REACHABLE.set(0)
             if not tv_down:
                 log.warning("TV not reachable: %s", e)
                 tv_down = True
             time.sleep(10)
+        mark_poll()
         time.sleep(POLL_SECONDS)
 
 

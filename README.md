@@ -22,8 +22,9 @@ docker run -d --restart unless-stopped \
   ghcr.io/hobroker/samsung-remote-remap:latest
 ```
 
-The container only needs outbound access to the TV on ports 8001/8002. No
-inbound ports and no volumes are needed.
+The container needs outbound access to the TV on ports 8001/8002 and no
+volumes. It serves Prometheus metrics and a health check on port 9090 (see
+[Metrics](#metrics)).
 
 ### Choosing what to remap
 
@@ -89,10 +90,33 @@ docker run --rm -e TV_IP=192.168.50.61 -e TV_TOKEN=<token> \
 | `TV_PORT`      | `8002`          | Secure websocket port                                 |
 | `TV_NAME`      | `NetflixToPlex` | Name in the TV's device list (tokens are tied to it)  |
 | `POLL_SECONDS` | `0.7`           | Poll interval                                         |
+| `METRICS_PORT` | `9090`          | Port for `/metrics` and `/healthz` (`0` = off)        |
 | `LOG_LEVEL`    | `INFO`          | `DEBUG`, `INFO`, `WARNING`                            |
 
 `TV_NAME` keeps its old default so existing tokens keep working. Changing it
 means pairing again.
+
+## Metrics
+
+`GET /metrics` on `METRICS_PORT` (default `9090`) serves Prometheus metrics.
+Per-rule metrics carry `source` and `target` labels (e.g. `source="prime"`,
+`target="youtube"`), so each remap can be tracked separately:
+
+| Metric                                                          | Type      | Description                                                 |
+| --------------------------------------------------------------- | --------- | ----------------------------------------------------------- |
+| `samsung_remote_remap_redirects_total{source,target,result}`    | counter   | Remapped app openings handled, `result` = `success`/`failure` |
+| `samsung_remote_remap_launch_attempts_total{source,target}`     | counter   | Target launch commands sent (more than redirects = retries) |
+| `samsung_remote_remap_switch_duration_seconds{source,target}`   | histogram | Time from detecting the source app until the target is on screen |
+| `samsung_remote_remap_tv_reachable`                             | gauge     | `1` if the TV answered the last poll, else `0`              |
+| `samsung_remote_remap_last_poll_timestamp_seconds`              | gauge     | Unix time the poll loop last completed an iteration         |
+
+Every rule's series start at `0`, so rates and alerts work before the first
+button press. Standard `process_*` and `python_*` metrics are included too.
+
+`GET /healthz` returns `200` while the poll loop is running and `503` if it
+hasn't completed an iteration in 120 seconds. Use it as a liveness probe so a
+hung loop gets restarted. A TV that's off doesn't fail the check, since the
+loop keeps running while it waits.
 
 ## Releases
 
