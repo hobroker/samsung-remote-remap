@@ -1,0 +1,15 @@
+# OS
+.DS_Store
+
+# IDEs and editors
+/.idea
+.vscode
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets
+tv-token.txt
+.env
